@@ -1,4 +1,6 @@
-## 2.3.0
+## 2.3.0-beta.1
+
+Pre-release for testing. To try it, depend on `flutter_neo_shield: 2.3.0-beta.1`. The iOS and macOS code has not been compiled yet, and the Android changes have not been run on a device.
 
 Fixes security checks that did not do what they promised. Please read the upgrade notes.
 
