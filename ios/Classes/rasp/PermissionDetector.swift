@@ -1,7 +1,7 @@
-import AVFoundation
 import CoreLocation
 class PermissionDetector {
-    static func isCameraInUse() -> Bool { return AVCaptureDevice.authorizationStatus(for: .video) == .authorized }
-    static func isMicrophoneInUse() -> Bool { return AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+    // iOS has no API that tells an app whether the camera or mic is in use.
+    static func isCameraInUse() -> Bool { return false }
+    static func isMicrophoneInUse() -> Bool { return false }
     static func isLocationAccessedInBackground() -> Bool { return CLLocationManager.authorizationStatus() == .authorizedAlways }
 }

@@ -10,6 +10,8 @@
 #include <vector>
 #include <memory>
 
+#include "temporal_analyzer.h"
+
 namespace flutter_neo_shield {
 
 class LocationShieldHandler {
@@ -40,21 +42,10 @@ class LocationShieldHandler {
   // Layer 7: Integrity aggregation
   double ComputeConfidence(const std::map<std::string, double>& scores);
 
-  // Temporal anomaly state
-  struct LocationSnapshot {
-    double latitude;
-    double longitude;
-    double altitude;
-    double speed;
-    double bearing;
-    double accuracy;
-    int64_t timestamp;
-    int64_t system_timestamp;
-  };
-  std::vector<LocationSnapshot> location_history_;
-  double last_temporal_score_ = 0.0;
+  // Records the fix sent by validateLocation(). A plain check sends none.
+  void AddFix(const flutter::EncodableValue* arguments);
 
-  double HaversineDistance(double lat1, double lon1, double lat2, double lon2);
+  TemporalAnalyzer temporal_analyzer_;
 };
 
 }  // namespace flutter_neo_shield

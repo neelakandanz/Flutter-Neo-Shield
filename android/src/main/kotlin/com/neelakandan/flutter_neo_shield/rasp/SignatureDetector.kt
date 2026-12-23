@@ -89,11 +89,10 @@ class SignatureDetector {
                 return true
             }
 
-            if (expectedHash != null) {
-                val currentHash = sha256Hex(signers[0].toByteArray())
-                if (!currentHash.equals(expectedHash, ignoreCase = true)) {
-                    return true
-                }
+            // After key rotation the history lists every past certificate. Only
+            // the real key owner can extend it, so any match is genuine.
+            if (expectedHash != null && signers.none { matches(it.toByteArray(), expectedHash) }) {
+                return true
             }
 
             val certBytes = signers[0].toByteArray()
@@ -116,11 +115,8 @@ class SignatureDetector {
                 return true
             }
 
-            if (expectedHash != null) {
-                val currentHash = sha256Hex(signatures[0].toByteArray())
-                if (!currentHash.equals(expectedHash, ignoreCase = true)) {
-                    return true
-                }
+            if (expectedHash != null && !matches(signatures[0].toByteArray(), expectedHash)) {
+                return true
             }
 
             if (isDebugCertificate(signatures[0].toByteArray())) {
@@ -178,6 +174,10 @@ class SignatureDetector {
         return false
     }
 
+    /** Accepts plain hex as well as the colon-separated form keytool prints. */
+    private fun matches(cert: ByteArray, expectedHash: String): Boolean =
+        sha256Hex(cert).equals(expectedHash.replace(":", "").trim(), ignoreCase = true)
+
     private fun sha256Hex(bytes: ByteArray): String {
         val md = MessageDigest.getInstance(sSha256)
         val digest = md.digest(bytes)
@@ -193,10 +193,11 @@ class SignatureDetector {
                     context.packageName,
                     PackageManager.GET_SIGNING_CERTIFICATES
                 )
-                val signers = if (packageInfo.signingInfo.hasMultipleSigners()) {
-                    packageInfo.signingInfo.apkContentsSigners
+                val signingInfo = packageInfo.signingInfo ?: return null
+                val signers = if (signingInfo.hasMultipleSigners()) {
+                    signingInfo.apkContentsSigners
                 } else {
-                    packageInfo.signingInfo.signingCertificateHistory
+                    signingInfo.signingCertificateHistory
                 }
                 if (signers != null && signers.isNotEmpty()) {
                     sha256Hex(signers[0].toByteArray())
@@ -206,9 +207,7 @@ class SignatureDetector {
                     context.packageName,
                     PackageManager.GET_SIGNATURES
                 )
-                if (packageInfo.signatures != null && packageInfo.signatures.isNotEmpty()) {
-                    sha256Hex(packageInfo.signatures[0].toByteArray())
-                } else null
+                packageInfo.signatures?.firstOrNull()?.let { sha256Hex(it.toByteArray()) }
             }
         } catch (e: Exception) {
             null

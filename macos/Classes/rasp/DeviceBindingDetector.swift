@@ -4,7 +4,7 @@ import CommonCrypto
 class DeviceBindingDetector {
     static func getDeviceFingerprint() -> String {
         var components = ""
-        let pe = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        let pe = IOServiceGetMatchingService(0, IOServiceMatching("IOPlatformExpertDevice"))
         if pe != 0 {
             if let uuid = IORegistryEntryCreateCFProperty(pe, "IOPlatformUUID" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? String { components += uuid }
             IOObjectRelease(pe)

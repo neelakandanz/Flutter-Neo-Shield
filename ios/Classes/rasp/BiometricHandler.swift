@@ -4,13 +4,12 @@ class BiometricHandler {
         let ctx = LAContext(); var error: NSError?
         let can = ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
         var types: [String] = []
-        if #available(iOS 11.0, *) {
-            switch ctx.biometryType {
-            case .faceID: types.append("faceID")
-            case .touchID: types.append("touchID")
-            case .opticID: types.append("opticID")
-            default: break
-            }
+        if #available(iOS 17.0, *), ctx.biometryType == .opticID {
+            types.append("opticID")
+        } else if ctx.biometryType == .faceID {
+            types.append("faceID")
+        } else if ctx.biometryType == .touchID {
+            types.append("touchID")
         }
         return ["available": can, "types": types, "canAuth": can]
     }

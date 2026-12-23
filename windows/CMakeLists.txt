@@ -22,6 +22,7 @@ add_library(${PLUGIN_NAME} SHARED
   "screen/screen_protector.cpp"
   "screen/screen_recording_detector.cpp"
   "location/location_shield_handler.cpp"
+  "secure/device_security.cpp"
 )
 
 apply_standard_settings(${PLUGIN_NAME})

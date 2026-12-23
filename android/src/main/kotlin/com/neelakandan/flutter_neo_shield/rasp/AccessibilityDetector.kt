@@ -7,11 +7,10 @@ class AccessibilityDetector {
             val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager ?: return true
             val services = am.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
             for (service in services) {
-                val pkg = service.resolveInfo?.serviceInfo?.packageName ?: continue
-                try {
-                    val appInfo = context.packageManager.getApplicationInfo(pkg, 0)
-                    if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0) return true
-                } catch (e: Exception) { return true }
+                // Looking the package up fails on Android 11+ if it is hidden
+                // from this app, so use the info the service already carries.
+                val appInfo = service.resolveInfo?.serviceInfo?.applicationInfo ?: continue
+                if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0) return true
             }
             false
         } catch (e: Exception) { true }

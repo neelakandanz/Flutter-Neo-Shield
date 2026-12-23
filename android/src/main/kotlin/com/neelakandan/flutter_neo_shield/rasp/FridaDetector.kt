@@ -1,6 +1,7 @@
 package com.neelakandan.flutter_neo_shield.rasp
 
 import java.io.File
+import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.Scanner
 
@@ -23,7 +24,9 @@ class FridaDetector {
         val fridaPorts = intArrayOf(27042, 27043, 4444)
         for (port in fridaPorts) {
             try {
-                Socket("127.0.0.1", port).use {
+                // Must run off the main thread, where Android blocks sockets.
+                Socket().use {
+                    it.connect(InetSocketAddress("127.0.0.1", port), 200)
                     return true
                 }
             } catch (e: Exception) {

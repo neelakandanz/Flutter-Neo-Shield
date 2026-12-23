@@ -32,17 +32,30 @@ class RaspMonitor {
   /// Starts periodic background security scans at the given [interval].
   ///
   /// [mode] controls the response behavior (see [SecurityMode]).
-  /// [onThreat] is invoked when [SecurityMode.custom] is used and a threat is found.
+  /// [onThreat] is invoked in every mode when a threat is found.
+  ///
+  /// A timer has no caller to throw to, so [SecurityMode.strict] delivers its
+  /// [SecurityException] as an error on [reports]. Listen with `onError`.
+  ///
+  /// See [RaspShield.fullSecurityScan] for the remaining parameters.
   void startMonitoring({
     Duration interval = const Duration(seconds: 30),
     SecurityMode mode = SecurityMode.silent,
     void Function(SecurityReport report)? onThreat,
+    String? expectedSignatureHash,
+    bool includeDeveloperMode = true,
+    bool includeNetworkThreats = true,
   }) {
     if (_isRunning) return;
     _isRunning = true;
     _threatCount = 0;
-    _runScan(mode, onThreat);
-    _timer = Timer.periodic(interval, (_) => _runScan(mode, onThreat));
+    Future<SecurityReport> scan() => RaspShield.fullSecurityScan(
+          expectedSignatureHash: expectedSignatureHash,
+          includeDeveloperMode: includeDeveloperMode,
+          includeNetworkThreats: includeNetworkThreats,
+        );
+    _runScan(scan, mode, onThreat);
+    _timer = Timer.periodic(interval, (_) => _runScan(scan, mode, onThreat));
   }
 
   /// Stops the periodic scanning timer.
@@ -52,22 +65,32 @@ class RaspMonitor {
     _isRunning = false;
   }
 
-  Future<void> _runScan(SecurityMode mode, void Function(SecurityReport)? onThreat) async {
+  Future<void> _runScan(
+    Future<SecurityReport> Function() scan,
+    SecurityMode mode,
+    void Function(SecurityReport)? onThreat,
+  ) async {
     try {
-      final report = await RaspShield.fullSecurityScan(mode: SecurityMode.silent);
+      final report = await scan();
       _lastReport = report;
+      if (!_controller.isClosed) _controller.add(report);
       if (!report.isSafe) {
         _threatCount++;
         switch (mode) {
-          case SecurityMode.strict: throw SecurityException('Continuous RASP: $report');
+          case SecurityMode.strict:
+            // With no listener the error would be dropped silently, so log it.
+            developer.log('RASP MONITOR: $report', name: 'RaspMonitor');
+            if (!_controller.isClosed && _controller.hasListener) {
+              _controller.addError(SecurityException('Continuous RASP: $report'));
+            }
           case SecurityMode.warn: developer.log('RASP MONITOR: $report', name: 'RaspMonitor');
-          case SecurityMode.custom: onThreat?.call(report);
-          case SecurityMode.silent: break;
+          case SecurityMode.custom:
+          case SecurityMode.silent:
+            break;
         }
+        onThreat?.call(report);
       }
-      if (!_controller.isClosed) _controller.add(report);
     } catch (e) {
-      if (e is SecurityException) rethrow;
       developer.log('RASP monitor scan failed: $e', name: 'RaspMonitor');
     }
   }

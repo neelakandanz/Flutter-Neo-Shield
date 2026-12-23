@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:developer' as developer;
 
+import 'package:flutter/foundation.dart';
+
 import '../platform/location_channel.dart';
 import '../rasp/rasp_shield.dart';
 import '../rasp/security_mode.dart';
@@ -26,8 +28,6 @@ class LocationShield {
   /// Singleton instance.
   static final LocationShield instance = LocationShield._();
 
-  StreamSubscription<dynamic>? _monitorSubscription;
-
   /// One-shot location authenticity check (all 7 layers).
   ///
   /// Returns [LocationVerdict] with confidence score and detected methods.
@@ -42,9 +42,24 @@ class LocationShield {
   ///
   /// Emits [LocationVerdict] on every location update.
   /// Temporal anomaly detection improves over time as history builds.
+  /// Requires location permission. Updates stop when the returned stream has
+  /// no listeners.
+  ///
+  /// Available on Android, iOS and macOS. Elsewhere the stream emits an
+  /// [UnsupportedError]; use [validateLocation] instead.
   Stream<LocationVerdict> monitorLocation({
     LocationShieldConfig config = const LocationShieldConfig(),
   }) {
+    const supported = {
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    };
+    if (kIsWeb || !supported.contains(defaultTargetPlatform)) {
+      return Stream.error(
+        UnsupportedError('monitorLocation is not available on this platform'),
+      );
+    }
     return LocationChannel.events.map((event) {
       if (event is Map) {
         return LocationVerdict.fromMap(event);
@@ -53,11 +68,9 @@ class LocationShield {
     });
   }
 
-  /// Stop continuous monitoring.
-  void stopMonitoring() {
-    _monitorSubscription?.cancel();
-    _monitorSubscription = null;
-  }
+  /// Does nothing. Cancel the [monitorLocation] subscription instead.
+  @Deprecated('Cancel the monitorLocation() subscription instead.')
+  void stopMonitoring() {}
 
   /// Check if any known spoofing apps are installed.
   /// Does NOT require location permission.

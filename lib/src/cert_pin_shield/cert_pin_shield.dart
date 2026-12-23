@@ -17,22 +17,12 @@ import 'package:flutter/foundation.dart';
 /// ```
 ///
 /// Enforcement model:
-/// * [createPinnedClient] rejects any connection whose certificate chain is
-///   untrusted **unless** the presented leaf certificate matches a pin for that
-///   host — this covers private-CA / self-signed pinning and blocks MITM certs.
-/// * Because Dart's [HttpClient.badCertificateCallback] only fires for
-///   certificates that already fail the system trust chain, a MITM using a
-///   *validly-signed* certificate that is not your pin will still pass the
-///   callback. To fully enforce pinning against valid-CA certificates, verify
-///   the response certificate yourself with [validateCertificateChain]:
-///
-///   ```dart
-///   final res = await request.close();
-///   if (!CertPinShield.instance.validateCertificateChain(host, res.certificate)) {
-///     res.detachSocket().then((s) => s.destroy());
-///     throw const TlsException('Certificate pin mismatch');
-///   }
-///   ```
+/// * [createPinnedClient] checks the server's leaf certificate right after the
+///   TLS handshake and **before any request data is sent**. For a pinned host,
+///   a certificate that is not pinned is rejected even if a trusted CA signed
+///   it. A pinned self-signed or private-CA certificate is accepted.
+/// * Hosts without pins use normal system trust.
+/// * Pinned hosts are always contacted directly, never through a proxy.
 class CertPinShield {
   CertPinShield._();
 
@@ -43,23 +33,23 @@ class CertPinShield {
 
   /// Pin a [host] to one or more Base64 SHA-256 certificate hashes.
   void pin(String host, List<String> sha256Hashes) {
-    _pins[host] = sha256Hashes.map(_normalize).toSet();
+    _pins[host.toLowerCase()] = sha256Hashes.map(_normalize).toSet();
   }
 
   /// Remove pins for a [host].
-  void unpin(String host) => _pins.remove(host);
+  void unpin(String host) => _pins.remove(host.toLowerCase());
 
   /// Remove all pins.
   void unpinAll() => _pins.clear();
 
   /// Get pinned hashes for a [host].
-  Set<String>? getPins(String host) => _pins[host];
+  Set<String>? getPins(String host) => _pins[host.toLowerCase()];
 
   /// Whether any pins are configured.
   bool get hasPins => _pins.isNotEmpty;
 
   /// Whether a [host] has at least one configured pin.
-  bool isPinned(String host) => (_pins[host]?.isNotEmpty) ?? false;
+  bool isPinned(String host) => getPins(host)?.isNotEmpty ?? false;
 
   /// Computes the pin for [cert] — the Base64-encoded SHA-256 digest of its
   /// DER encoding. This is the value stored via [pin] and compared during
@@ -74,7 +64,7 @@ class CertPinShield {
   /// matches, or when [host] has no pins configured (pinning not requested
   /// for that host).
   bool validateCertificateChain(String host, X509Certificate? cert) {
-    final pins = _pins[host];
+    final pins = getPins(host);
     if (pins == null || pins.isEmpty) return true;
     if (cert == null) return false;
     return pins.contains(certificateSha256(cert));
@@ -86,29 +76,61 @@ class CertPinShield {
   /// Fail-closed: returns `false` when [host] is pinned and [certHash] does not
   /// match. Returns `true` when [host] has no pins configured.
   bool validateCertificate(String host, String certHash) {
-    final pins = _pins[host];
+    final pins = getPins(host);
     if (pins == null || pins.isEmpty) return true;
     return pins.contains(_normalize(certHash));
   }
 
   /// Creates an [HttpClient] that enforces certificate pinning.
   ///
-  /// The [HttpClient.badCertificateCallback] accepts an otherwise-untrusted
-  /// certificate **only** if it matches a configured pin for the host, and
-  /// rejects everything else. Returns `null` on web where [HttpClient] is
-  /// unavailable. See the class docs for fully enforcing pins against
-  /// validly-signed certificates via [validateCertificateChain].
+  /// A request to a pinned host fails with a [HandshakeException] before any
+  /// data is sent if the certificate does not match a pin. Returns `null` on
+  /// web where [HttpClient] is unavailable.
+  ///
+  /// Do not replace the client's `connectionFactory`; that removes pinning.
   HttpClient? createPinnedClient() {
     if (kIsWeb) return null;
-    final client = HttpClient();
-    client.badCertificateCallback =
-        (X509Certificate cert, String host, int port) {
-      final pins = _pins[host];
-      // No pin override for bad chains: reject untrusted certs on unpinned hosts.
-      if (pins == null || pins.isEmpty) return false;
-      return pins.contains(certificateSha256(cert));
-    };
-    return client;
+    return HttpClient()
+      ..findProxy = (uri) {
+        return isPinned(uri.host)
+            ? 'DIRECT'
+            : HttpClient.findProxyFromEnvironment(uri);
+      }
+      ..connectionFactory = _connect;
+  }
+
+  Future<ConnectionTask<Socket>> _connect(
+    Uri uri,
+    String? proxyHost,
+    int? proxyPort,
+  ) async {
+    if (proxyHost != null) {
+      // The TLS handshake through a proxy tunnel happens inside HttpClient,
+      // where the certificate cannot be checked before data is sent.
+      if (uri.isScheme('https') && isPinned(uri.host)) {
+        throw HandshakeException(
+          'Refusing to reach pinned host ${uri.host} through a proxy',
+        );
+      }
+      return Socket.startConnect(proxyHost, proxyPort!);
+    }
+    if (!uri.isScheme('https')) return Socket.startConnect(uri.host, uri.port);
+
+    final task = await SecureSocket.startConnect(
+      uri.host,
+      uri.port,
+      // Accept an untrusted chain only if the host is pinned and it matches.
+      onBadCertificate: (cert) =>
+          isPinned(uri.host) && validateCertificateChain(uri.host, cert),
+    );
+    final checked = task.socket.then<Socket>((socket) {
+      if (validateCertificateChain(uri.host, socket.peerCertificate)) {
+        return socket;
+      }
+      socket.destroy();
+      throw HandshakeException('Certificate pin mismatch for ${uri.host}');
+    });
+    return ConnectionTask.fromSocket(checked, task.cancel);
   }
 
   String _normalize(String hash) =>

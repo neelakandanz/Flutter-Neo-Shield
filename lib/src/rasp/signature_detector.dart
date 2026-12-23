@@ -25,8 +25,19 @@ class SignatureDetector {
   ///
   /// Use [RaspShield.getSignatureHash()] to obtain your app's current
   /// signing certificate hash during development.
-  static Future<SecurityResult> check() async {
-    final isDetected = await RaspChannel.invokeDetection(_m);
+  ///
+  /// [expectedDexHashes] are the SHA-256 hashes of `classes.dex`,
+  /// `classes2.dex`, and so on. Both parameters are enforced on **Android
+  /// only**; other platforms ignore them and run their own checks.
+  static Future<SecurityResult> check({
+    String? expectedSignatureHash,
+    List<String>? expectedDexHashes,
+  }) async {
+    final isDetected = await RaspChannel.invokeDetection(_m, {
+      if (expectedSignatureHash != null)
+        'expectedSignatureHash': expectedSignatureHash,
+      if (expectedDexHashes != null) 'expectedDexHashes': expectedDexHashes,
+    });
     return SecurityResult(
       isDetected: isDetected,
       message: isDetected ? 'Signature anomaly detected' : null,

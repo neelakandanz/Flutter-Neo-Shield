@@ -19,11 +19,8 @@ class KeyboardDetector {
             for (service in services) {
                 val caps = service.capabilities
                 if (caps and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_RETRIEVE_WINDOW_CONTENT != 0) {
-                    val pkg = service.resolveInfo?.serviceInfo?.packageName ?: continue
-                    try {
-                        val appInfo = context.packageManager.getApplicationInfo(pkg, 0)
-                        if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0) return true
-                    } catch (e: Exception) { return true }
+                    val appInfo = service.resolveInfo?.serviceInfo?.applicationInfo ?: continue
+                    if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM == 0) return true
                 }
             }
             false

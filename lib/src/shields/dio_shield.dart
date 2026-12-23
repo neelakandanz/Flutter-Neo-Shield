@@ -8,7 +8,7 @@
 /// ```
 ///
 /// ```dart
-/// import 'package:flutter_neo_shield/dio_shield.dart';
+/// import 'package:flutter_neo_shield/src/shields/dio_shield.dart';
 ///
 /// final dio = Dio();
 /// dio.interceptors.add(DioShieldInterceptor());

@@ -16,6 +16,8 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
     // Location Shield
     private let locationShieldHandler = LocationShieldHandler()
 
+    private let secureStorageHandler = SecureStorageHandler()
+
     public static func register(with registrar: FlutterPluginRegistrar) {
         let memoryChannel = FlutterMethodChannel(
             name: ShieldCodec.chMemory,
@@ -45,6 +47,17 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(instance, channel: screenChannel)
         registrar.addMethodCallDelegate(instance, channel: locationChannel)
         screenEventChannel.setStreamHandler(instance)
+
+        for name in [ShieldCodec.chSecureStorage, ShieldCodec.chDeviceBinding] {
+            registrar.addMethodCallDelegate(
+                instance,
+                channel: FlutterMethodChannel(name: name, binaryMessenger: registrar.messenger)
+            )
+        }
+        FlutterEventChannel(
+            name: ShieldCodec.chLocationEvents,
+            binaryMessenger: registrar.messenger
+        ).setStreamHandler(instance.locationShieldHandler)
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -62,7 +75,8 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
             secureStorage[id] = Data(data.data)
             result(nil)
 
-        case ShieldCodec.mReadSecure:
+        // Secure storage uses the same method name, with "key" instead of "id".
+        case ShieldCodec.mReadSecure where args?["key"] == nil:
             guard let args = args,
                   let id = args["id"] as? String,
                   let data = secureStorage[id] else {
@@ -147,6 +161,56 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
              ShieldCodec.mCheckSensorFusion,
              ShieldCodec.mCheckTemporalAnomaly:
             locationShieldHandler.handle(call, result: result)
+
+        // v2 RASP checks
+        case ShieldCodec.mCheckOverlay:
+            result(OverlayDetector.check())
+        case ShieldCodec.mEnableOverlayProtection,
+             ShieldCodec.mDisableOverlayProtection:
+            result(false) // not available on macOS
+        case ShieldCodec.mCheckClickjacking:
+            result(OverlayDetector.checkClickjacking())
+        case ShieldCodec.mCheckAccessibility:
+            result(AccessibilityDetector.check())
+        case ShieldCodec.mGetAccessibilityServices:
+            result(AccessibilityDetector.getEnabledServices())
+        case ShieldCodec.mCheckScreenReader:
+            result(AccessibilityDetector.isScreenReaderActive())
+        case ShieldCodec.mCheckKeyboard:
+            result(KeyboardDetector.isThirdPartyKeyboard())
+        case ShieldCodec.mGetKeyboardPackage:
+            result(KeyboardDetector.getCurrentKeyboardPackage())
+        case ShieldCodec.mCheckKeylogger:
+            result(KeyboardDetector.checkKeylogger())
+        case ShieldCodec.mCheckCodeInjection:
+            result(CodeInjectionDetector.check())
+        case ShieldCodec.mGetSuspiciousModules:
+            result(CodeInjectionDetector.getSuspiciousModules())
+        case ShieldCodec.mCheckObfuscation:
+            result(ObfuscationDetector.check())
+        case ShieldCodec.mCheckCameraInUse:
+            result(PermissionDetector.isCameraInUse())
+        case ShieldCodec.mCheckMicInUse:
+            result(PermissionDetector.isMicrophoneInUse())
+        case ShieldCodec.mCheckBgLocation:
+            result(PermissionDetector.isLocationAccessedInBackground())
+
+        // Secure storage and device binding
+        case "writeSecure":
+            result(secureStorageHandler.write(
+                key: args?["key"] as? String ?? "",
+                value: args?["value"] as? String ?? ""
+            ))
+        case "readSecure":
+            result(secureStorageHandler.read(key: args?["key"] as? String ?? ""))
+        case "deleteSecure":
+            result(secureStorageHandler.delete(key: args?["key"] as? String ?? ""))
+        case "containsKeySecure":
+            result(secureStorageHandler.containsKey(key: args?["key"] as? String ?? ""))
+        case "wipeAllSecure":
+            result(secureStorageHandler.wipeAll())
+        case "getDeviceFingerprint":
+            result(DeviceBindingDetector.getDeviceFingerprint())
 
         default:
             result(FlutterMethodNotImplemented)

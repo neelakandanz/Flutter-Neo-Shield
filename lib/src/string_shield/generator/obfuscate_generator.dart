@@ -35,7 +35,7 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
 
     // ignore: deprecated_member_use
     final classElement = element;
-    final className = classElement.name;
+    final className = classElement.name!;
     final generatedClassName = '\$$className';
 
     // Read class-level default strategy.
@@ -47,7 +47,10 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
     final defaultStrategy = ObfuscationStrategy.values[defaultStrategyIndex];
 
     // Find all fields annotated with @Obfuscate().
-    const obfuscateChecker = TypeChecker.fromRuntime(Obfuscate);
+    const obfuscateChecker = TypeChecker.typeNamed(
+      Obfuscate,
+      inPackage: 'flutter_neo_shield',
+    );
     final fields = <_FieldInfo>[];
 
     for (final field in classElement.fields) {
@@ -83,7 +86,7 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
       }
 
       fields.add(_FieldInfo(
-        name: field.name,
+        name: field.name!,
         value: stringValue,
         strategy: strategy,
       ));
@@ -153,10 +156,10 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
     buffer.writeln('    if (cached != null) return cached;');
     buffer.writeln('    final value = Deobfuscator.xor(');
     buffer.writeln(
-      '      Uint8List.fromList(${_formatIntList(encrypted)}),',
+      '      Deobfuscator.bytes(${_formatIntList(encrypted)}),',
     );
     buffer.writeln(
-      '      Uint8List.fromList(${_formatIntList(key)}),',
+      '      Deobfuscator.bytes(${_formatIntList(key)}),',
     );
     buffer.writeln('    );');
     buffer.writeln('    StringShield().setCached(fieldKey, value);');
@@ -216,10 +219,10 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
     buffer.writeln('    if (cached != null) return cached;');
     buffer.writeln('    final value = Deobfuscator.enhancedXor(');
     buffer.writeln(
-      '      Uint8List.fromList(${_formatIntList(withJunk)}),',
+      '      Deobfuscator.bytes(${_formatIntList(withJunk)}),',
     );
     buffer.writeln(
-      '      Uint8List.fromList(${_formatIntList(key)}),',
+      '      Deobfuscator.bytes(${_formatIntList(key)}),',
     );
     buffer.writeln('      ${_formatIntList(sortedJunk)},');
     buffer.writeln('    );');
@@ -275,7 +278,7 @@ class ObfuscateGenerator extends GeneratorForAnnotation<ObfuscateClass> {
     buffer.writeln('      [');
     for (final chunk in shuffledChunks) {
       buffer.writeln(
-        '        Uint8List.fromList(${_formatIntList(chunk)}),',
+        '        Deobfuscator.bytes(${_formatIntList(chunk)}),',
       );
     }
     buffer.writeln('      ],');

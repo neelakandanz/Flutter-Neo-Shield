@@ -10,9 +10,6 @@ class SensorFusionValidator {
     private var lastActivity: CMMotionActivity?
     private var isMonitoring = false
 
-    init() {
-        startMonitoring()
-    }
 
     func getLastCorrelationScore() -> Double { return lastCorrelationScore }
 
@@ -20,7 +17,10 @@ class SensorFusionValidator {
         guard !isMonitoring else { return }
         isMonitoring = true
 
-        if CMMotionActivityManager.isActivityAvailable() {
+        // iOS terminates apps that request activity data without this key.
+        let hasUsageDescription =
+            Bundle.main.object(forInfoDictionaryKey: "NSMotionUsageDescription") != nil
+        if hasUsageDescription && CMMotionActivityManager.isActivityAvailable() {
             activityManager.startActivityUpdates(to: .main) { [weak self] activity in
                 self?.lastActivity = activity
             }
@@ -33,7 +33,10 @@ class SensorFusionValidator {
     }
 
     /// Correlate GPS data with motion sensors.
+    ///
+    /// The first call starts the sensors, so it has no motion data to compare.
     func correlateWithGPS(gpsSpeed: Double) -> Double {
+        startMonitoring()
         var score: Double = 0.0
 
         // Check activity vs GPS speed

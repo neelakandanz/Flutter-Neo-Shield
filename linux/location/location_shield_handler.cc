@@ -22,6 +22,7 @@ FlMethodResponse* LocationShieldHandler::HandleMethodCall(
   using Codec = ShieldCodec;
 
   if (method_str == Codec::Decode(Codec::MethodCheckFakeLocation())) {
+    AddFix(args);
     return HandleFullCheck();
   }
   else if (method_str == Codec::Decode(Codec::MethodCheckMockProvider())) {
@@ -57,6 +58,32 @@ FlMethodResponse* LocationShieldHandler::HandleMethodCall(
   }
 
   return nullptr;  // Not handled
+}
+
+void LocationShieldHandler::AddFix(FlValue* args) {
+  if (!args || fl_value_get_type(args) != FL_VALUE_TYPE_MAP) return;
+  bool complete = true;
+  const auto number = [args, &complete](const char* name) -> double {
+    FlValue* value = fl_value_lookup_string(args, name);
+    if (value && fl_value_get_type(value) == FL_VALUE_TYPE_FLOAT) {
+      return fl_value_get_float(value);
+    }
+    if (value && fl_value_get_type(value) == FL_VALUE_TYPE_INT) {
+      return static_cast<double>(fl_value_get_int(value));
+    }
+    complete = false;
+    return 0;
+  };
+  TemporalAnalyzer::Fix fix;
+  fix.latitude = number("latitude");
+  fix.longitude = number("longitude");
+  fix.timestamp = number("timestamp") / 1000.0;
+  if (!complete) return;
+  fix.altitude = number("altitude");
+  fix.speed = number("speed");
+  fix.bearing = number("bearing");
+  fix.accuracy = number("accuracy");
+  temporal_analyzer_.Add(fix);
 }
 
 FlMethodResponse* LocationShieldHandler::HandleFullCheck() {
@@ -217,7 +244,7 @@ double LocationShieldHandler::CheckSensorFusion() {
 
 // Layer 6: Temporal anomaly
 double LocationShieldHandler::CheckTemporalAnomaly() {
-  return last_temporal_score_;
+  return temporal_analyzer_.last_score();
 }
 
 // Layer 7: Weighted confidence

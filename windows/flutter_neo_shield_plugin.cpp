@@ -25,6 +25,7 @@
 #include "screen/screen_protector.h"
 #include "screen/screen_recording_detector.h"
 #include "location/location_shield_handler.h"
+#include "secure/device_security.h"
 #include "shield_codec.h"
 
 namespace flutter_neo_shield {
@@ -37,6 +38,12 @@ class FlutterNeoShieldPlugin : public flutter::Plugin {
   virtual ~FlutterNeoShieldPlugin();
 
  private:
+  // Secure storage, device binding and v2 RASP checks.
+  // Returns false if the method is not one of these.
+  static bool HandleV2Call(
+      const flutter::MethodCall<flutter::EncodableValue> &method_call,
+      flutter::MethodResult<flutter::EncodableValue> &result);
+
   void HandleMethodCall(
       const flutter::MethodCall<flutter::EncodableValue> &method_call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
@@ -81,8 +88,30 @@ void FlutterNeoShieldPlugin::RegisterWithRegistrar(
           ShieldCodec::Decode(ShieldCodec::ChannelLocation()),
           &flutter::StandardMethodCodec::GetInstance());
 
+  auto storage_channel =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          registrar->messenger(),
+          ShieldCodec::Decode(ShieldCodec::ChannelSecureStorage()),
+          &flutter::StandardMethodCodec::GetInstance());
+
+  auto binding_channel =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          registrar->messenger(),
+          ShieldCodec::Decode(ShieldCodec::ChannelDeviceBinding()),
+          &flutter::StandardMethodCodec::GetInstance());
+
   auto plugin = std::make_unique<FlutterNeoShieldPlugin>(registrar);
   auto plugin_ptr = plugin.get();
+
+  storage_channel->SetMethodCallHandler(
+      [plugin_ptr](const auto &call, auto result) {
+        plugin_ptr->HandleMethodCall(call, std::move(result));
+      });
+
+  binding_channel->SetMethodCallHandler(
+      [plugin_ptr](const auto &call, auto result) {
+        plugin_ptr->HandleMethodCall(call, std::move(result));
+      });
 
   memory_channel->SetMethodCallHandler(
       [plugin_ptr](const auto &call, auto result) {
@@ -122,6 +151,72 @@ FlutterNeoShieldPlugin::~FlutterNeoShieldPlugin() {
   secure_storage_.clear();
 }
 
+bool FlutterNeoShieldPlugin::HandleV2Call(
+    const flutter::MethodCall<flutter::EncodableValue> &method_call,
+    flutter::MethodResult<flutter::EncodableValue> &result) {
+  using Codec = ShieldCodec;
+  const auto &method = method_call.method_name();
+  const auto is = [&method](const std::vector<uint8_t> &name) {
+    return method == Codec::Decode(name);
+  };
+  const auto argument = [&method_call](const char *name) -> std::string {
+    const auto *args = std::get_if<flutter::EncodableMap>(method_call.arguments());
+    if (!args) return "";
+    const auto it = args->find(flutter::EncodableValue(name));
+    if (it == args->end()) return "";
+    const auto *value = std::get_if<std::string>(&it->second);
+    return value ? *value : "";
+  };
+
+  if (method == "writeSecure") {
+    result.Success(flutter::EncodableValue(
+        SecureStorage::Write(argument("key"), argument("value"))));
+  } else if (method == "readSecure") {
+    const auto value = SecureStorage::Read(argument("key"));
+    result.Success(value ? flutter::EncodableValue(*value) : flutter::EncodableValue());
+  } else if (method == "deleteSecure") {
+    result.Success(flutter::EncodableValue(SecureStorage::Delete(argument("key"))));
+  } else if (method == "containsKeySecure") {
+    result.Success(flutter::EncodableValue(SecureStorage::ContainsKey(argument("key"))));
+  } else if (method == "wipeAllSecure") {
+    result.Success(flutter::EncodableValue(SecureStorage::WipeAll()));
+  } else if (method == "getDeviceFingerprint") {
+    const auto fingerprint = GetDeviceFingerprint();
+    result.Success(fingerprint.empty() ? flutter::EncodableValue()
+                                       : flutter::EncodableValue(fingerprint));
+  } else if (is(Codec::MethodCheckCodeInjection())) {
+    result.Success(flutter::EncodableValue(!GetSuspiciousModules().empty()));
+  } else if (is(Codec::MethodGetSuspiciousModules())) {
+    std::string joined;
+    for (const auto &path : GetSuspiciousModules()) {
+      if (!joined.empty()) joined += ",";
+      joined += path;
+    }
+    result.Success(flutter::EncodableValue(joined));
+  } else if (is(Codec::MethodCheckScreenReader())) {
+    result.Success(flutter::EncodableValue(IsScreenReaderActive()));
+  } else if (is(Codec::MethodGetAccessibilityServices()) ||
+             is(Codec::MethodGetKeyboardPackage())) {
+    result.Success(flutter::EncodableValue(std::string()));
+  } else if (is(Codec::MethodCheckOverlay()) ||
+             is(Codec::MethodEnableOverlayProtection()) ||
+             is(Codec::MethodDisableOverlayProtection()) ||
+             is(Codec::MethodCheckClickjacking()) ||
+             is(Codec::MethodCheckAccessibility()) ||
+             is(Codec::MethodCheckKeyboard()) ||
+             is(Codec::MethodCheckKeylogger()) ||
+             is(Codec::MethodCheckObfuscation()) ||
+             is(Codec::MethodCheckCameraInUse()) ||
+             is(Codec::MethodCheckMicInUse()) ||
+             is(Codec::MethodCheckBgLocation())) {
+    // Not implemented on Windows, so there is nothing to report.
+    result.Success(flutter::EncodableValue(false));
+  } else {
+    return false;
+  }
+  return true;
+}
+
 void FlutterNeoShieldPlugin::HandleMethodCall(
     const flutter::MethodCall<flutter::EncodableValue> &method_call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
@@ -154,7 +249,8 @@ void FlutterNeoShieldPlugin::HandleMethodCall(
     }
     auto id_it = args->find(flutter::EncodableValue("id"));
     if (id_it == args->end()) {
-      result->Error("NOT_FOUND", "No secure data found");
+      // Secure storage uses the same method name, with "key" instead of "id".
+      HandleV2Call(method_call, *result);
       return;
     }
     auto id = std::get<std::string>(id_it->second);
@@ -257,7 +353,7 @@ void FlutterNeoShieldPlugin::HandleMethodCall(
            method == ShieldCodec::Decode(ShieldCodec::MethodCheckTemporalAnomaly())) {
     location_handler_.HandleMethodCall(method_call, std::move(result));
   }
-  else {
+  else if (!HandleV2Call(method_call, *result)) {
     result->NotImplemented();
   }
 }

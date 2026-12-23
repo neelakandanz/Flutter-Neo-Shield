@@ -8,11 +8,9 @@ namespace flutter_neo_shield {
 /// application level. Wayland compositors control capture permissions,
 /// and X11 has no standard prevention API.
 ///
-/// Returns true to indicate the request was acknowledged, but actual
-/// protection depends on the display server and compositor.
+/// Always returns false, so callers know the screen is not protected.
 bool ScreenProtector::Enable() {
-  is_active_ = true;
-  return true;
+  return false;
 }
 
 bool ScreenProtector::Disable() {

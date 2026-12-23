@@ -28,6 +28,19 @@ class TemporalAnomalyDetector {
         return score
     }
 
+    func addCLLocation(_ location: CLLocation) -> Double {
+        return addLocation(LocationSnapshot(
+            latitude: location.coordinate.latitude,
+            longitude: location.coordinate.longitude,
+            altitude: location.altitude,
+            speed: location.speed,
+            bearing: location.course,
+            accuracy: location.horizontalAccuracy,
+            timestamp: location.timestamp.timeIntervalSince1970,
+            systemTimestamp: ProcessInfo.processInfo.systemUptime
+        ))
+    }
+
     private func analyzeAgainstHistory(_ current: LocationSnapshot) -> Double {
         guard let prev = history.last else { return 0.0 }
         var score: Double = 0.0

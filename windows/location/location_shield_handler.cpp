@@ -7,7 +7,7 @@
 #include <tlhelp32.h>
 #include <cmath>
 #include <algorithm>
-#include <chrono>
+#include <optional>
 
 #include "../shield_codec.h"
 
@@ -22,6 +22,7 @@ void LocationShieldHandler::HandleMethodCall(
   const auto& method = method_call.method_name();
 
   if (method == ShieldCodec::Decode(ShieldCodec::MethodCheckFakeLocation())) {
+    AddFix(method_call.arguments());
     HandleFullCheck(std::move(result));
   }
   else if (method == ShieldCodec::Decode(ShieldCodec::MethodCheckMockProvider())) {
@@ -53,6 +54,33 @@ void LocationShieldHandler::HandleMethodCall(
   else {
     result->NotImplemented();
   }
+}
+
+void LocationShieldHandler::AddFix(const flutter::EncodableValue* arguments) {
+  const auto* args = arguments ? std::get_if<flutter::EncodableMap>(arguments) : nullptr;
+  if (!args) return;
+  const auto number = [args](const char* name) -> std::optional<double> {
+    const auto it = args->find(flutter::EncodableValue(name));
+    if (it == args->end()) return std::nullopt;
+    if (const auto* d = std::get_if<double>(&it->second)) return *d;
+    if (const auto* i = std::get_if<int64_t>(&it->second)) return static_cast<double>(*i);
+    if (const auto* i = std::get_if<int32_t>(&it->second)) return static_cast<double>(*i);
+    return std::nullopt;
+  };
+  const auto latitude = number("latitude");
+  const auto longitude = number("longitude");
+  const auto timestamp = number("timestamp");
+  if (!latitude || !longitude || !timestamp) return;
+
+  TemporalAnalyzer::Fix fix;
+  fix.latitude = *latitude;
+  fix.longitude = *longitude;
+  fix.altitude = number("altitude").value_or(0);
+  fix.speed = number("speed").value_or(0);
+  fix.bearing = number("bearing").value_or(0);
+  fix.accuracy = number("accuracy").value_or(0);
+  fix.timestamp = *timestamp / 1000.0;
+  temporal_analyzer_.Add(fix);
 }
 
 void LocationShieldHandler::HandleFullCheck(
@@ -180,7 +208,7 @@ double LocationShieldHandler::CheckSensorFusion() {
 
 // Layer 6: Temporal anomaly
 double LocationShieldHandler::CheckTemporalAnomaly() {
-  return last_temporal_score_;
+  return temporal_analyzer_.last_score();
 }
 
 // Layer 7: Weighted confidence aggregation
@@ -218,17 +246,5 @@ double LocationShieldHandler::ComputeConfidence(
   return std::min(normalized * amplifier, 1.0);
 }
 
-double LocationShieldHandler::HaversineDistance(
-    double lat1, double lon1, double lat2, double lon2) {
-  const double R = 6371000.0;
-  const double PI = 3.14159265358979323846;
-  double dLat = (lat2 - lat1) * PI / 180.0;
-  double dLon = (lon2 - lon1) * PI / 180.0;
-  double a = sin(dLat / 2) * sin(dLat / 2) +
-             cos(lat1 * PI / 180.0) * cos(lat2 * PI / 180.0) *
-             sin(dLon / 2) * sin(dLon / 2);
-  double c = 2 * atan2(sqrt(a), sqrt(1.0 - a));
-  return R * c;
-}
 
 }  // namespace flutter_neo_shield

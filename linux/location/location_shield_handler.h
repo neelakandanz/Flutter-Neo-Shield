@@ -6,6 +6,8 @@
 #include <map>
 #include <vector>
 
+#include "temporal_analyzer.h"
+
 namespace flutter_neo_shield {
 
 class LocationShieldHandler {
@@ -26,7 +28,10 @@ class LocationShieldHandler {
   double CheckTemporalAnomaly();
   double ComputeConfidence(const std::map<std::string, double>& scores);
 
-  double last_temporal_score_ = 0.0;
+  // Records the fix sent by validateLocation(). A plain check sends none.
+  void AddFix(FlValue* args);
+
+  TemporalAnalyzer temporal_analyzer_;
 };
 
 }  // namespace flutter_neo_shield

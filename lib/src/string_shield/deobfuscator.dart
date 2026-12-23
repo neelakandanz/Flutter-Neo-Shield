@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+
 /// Provides runtime deobfuscation for strings that were obfuscated at
 /// compile time by the String Shield generator.
 ///
@@ -15,12 +16,18 @@ import 'dart:typed_data';
 /// ```dart
 /// // Generated code calls:
 /// final value = Deobfuscator.xor(
-///   Uint8List.fromList([0x1a, 0x2b, 0x3c]),
-///   Uint8List.fromList([0x5c, 0x4d, 0x6e]),
+///   Deobfuscator.bytes([0x1a, 0x2b, 0x3c]),
+///   Deobfuscator.bytes([0x5c, 0x4d, 0x6e]),
 /// );
 /// ```
 class Deobfuscator {
   Deobfuscator._();
+
+  /// Converts [values] to bytes.
+  ///
+  /// Generated code shares the imports of the file it belongs to, so it cannot
+  /// rely on `dart:typed_data` being imported there.
+  static Uint8List bytes(List<int> values) => Uint8List.fromList(values);
 
   /// Deobfuscates a string that was XOR-encrypted at compile time.
   ///

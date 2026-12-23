@@ -4,10 +4,10 @@ import 'package:flutter/services.dart';
 /// Secure Storage Shield — Persistent encrypted key-value storage.
 ///
 /// Uses platform Keystore/Keychain for key management:
-/// - Android: AES-256-GCM encrypted SharedPreferences
+/// - Android: AES-256-GCM, with a non-exportable key in the Android Keystore
 /// - iOS/macOS: Keychain Services
 /// - Windows: DPAPI
-/// - Linux: Encrypted file storage
+/// - Linux: Not supported — writes return `false`
 /// - Web: In-memory fallback
 class SecureStorageShield {
   SecureStorageShield._();

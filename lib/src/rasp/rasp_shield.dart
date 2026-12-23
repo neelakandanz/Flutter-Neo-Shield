@@ -46,9 +46,19 @@ class RaspShield {
   ///
   /// This is the **#1 defense** against desktop-based APK reverse engineering.
   /// When an attacker decompiles, modifies, and re-signs your APK, the
-  /// signing certificate changes. This check catches that.
-  static Future<SecurityResult> checkSignature() =>
-      SignatureDetector.check();
+  /// signing certificate changes.
+  ///
+  /// On Android you **must** pass [expectedSignatureHash] (from
+  /// [getSignatureHash]) to catch that. Without it, only debug certificates
+  /// and multiple signers are detected. Other platforms ignore both arguments.
+  static Future<SecurityResult> checkSignature({
+    String? expectedSignatureHash,
+    List<String>? expectedDexHashes,
+  }) =>
+      SignatureDetector.check(
+        expectedSignatureHash: expectedSignatureHash,
+        expectedDexHashes: expectedDexHashes,
+      );
 
   /// Checks for native-level debuggers (GDB, LLDB, strace) attached via desktop.
   ///
@@ -81,10 +91,21 @@ class RaspShield {
   /// thrown if any threat is detected. When [mode] is [SecurityMode.warn],
   /// a warning is logged. When [mode] is [SecurityMode.custom], the
   /// [onThreat] callback is invoked with the report.
+  ///
+  /// Pass [expectedSignatureHash] to detect repackaged Android apps (see
+  /// [checkSignature]).
+  ///
+  /// Many genuine users have Developer Options or a VPN turned on. Set
+  /// [includeDeveloperMode] or [includeNetworkThreats] to `false` to skip
+  /// those checks, so they do not make the report unsafe.
   static Future<SecurityReport> fullSecurityScan({
     SecurityMode mode = SecurityMode.silent,
     void Function(SecurityReport report)? onThreat,
+    String? expectedSignatureHash,
+    bool includeDeveloperMode = true,
+    bool includeNetworkThreats = true,
   }) async {
+    const skipped = SecurityResult(isDetected: false, message: 'Skipped');
     final results = await Future.wait([
       checkDebugger(),
       checkRoot(),
@@ -92,10 +113,10 @@ class RaspShield {
       checkFrida(),
       checkHooks(),
       checkIntegrity(),
-      checkDeveloperMode(),
-      checkSignature(),
+      includeDeveloperMode ? checkDeveloperMode() : Future.value(skipped),
+      checkSignature(expectedSignatureHash: expectedSignatureHash),
       checkNativeDebug(),
-      checkNetworkThreats(),
+      includeNetworkThreats ? checkNetworkThreats() : Future.value(skipped),
     ]);
 
     final report = SecurityReport(

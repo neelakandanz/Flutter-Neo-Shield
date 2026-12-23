@@ -1,3 +1,44 @@
+## 2.3.0
+
+Fixes security checks that did not do what they promised. Please read the upgrade notes.
+
+### Upgrade notes
+
+- **Android `minSdk` is now 23** (was 21), which the Android Keystore needs. The plugin compiles against SDK 35. **iOS deployment target is now 13.0** (was 12.0).
+- **Android secure storage is migrated on first use.** Existing values are re-encrypted with a Keystore key. Downgrading afterwards loses access to them.
+- **`createPinnedClient()` now blocks CA-signed certificates that are not pinned**, and never sends pinned hosts through a proxy. Check that your pins are current before you upgrade.
+- **`ObfuscationShield.isObfuscated()` was inverted.** Remove any workaround for that.
+- **`RaspMonitor`:** `onThreat` is now called in every mode; it used to be ignored unless the mode was `custom`. In `strict` mode the `SecurityException` arrives as an error on `reports` instead of being thrown, uncaught, from a timer.
+- **`PermissionShield.isLocationAccessedInBackground()`** now reports whether this app may use location in the background. It used to report whether location services were on.
+- Requires `source_gen` 4, `build` 3 or 4, and `analyzer` 8.1.1 or newer.
+
+### Security fixes
+
+- **Certificate Pinning:** the certificate is checked right after the TLS handshake. Previously a trusted but unpinned certificate was accepted and the request, including its headers, was sent.
+- **Secure Storage (Android):** the AES key was stored in plain SharedPreferences. It is now a non-exportable Keystore key.
+- **Secure Storage (Android, iOS):** `read()` always returned `null`, because Memory Shield answered the call instead.
+- **Signature check (Android):** `checkSignature()` never received an expected hash, so it could not detect re-signed APKs. Pass `expectedSignatureHash` to `checkSignature()`, `fullSecurityScan()` or `startMonitoring()`.
+- **TLS Shield:** a minimum version of TLS 1.2 is now enforced. Previously nothing was enforced.
+- **Overlay Shield (Android):** touch filtering is now applied and `enableTouchFiltering()` returns the real state. `checkOverlayAttack()` reports touches that came through a covered window, not whether this app holds the overlay permission.
+
+### Fixes
+
+- **iOS:** the self-integrity check always failed, which made every RASP check report a threat.
+- **Android 11+:** hook, root-tool and location-spoofing apps are visible to the detectors again (`<queries>`). Accessibility and keylogger checks no longer report a threat because a package is hidden.
+- **Android:** RASP checks run off the main thread, so the Frida port check works.
+- **Android:** screenshot events (Android 14+) and recording events are now sent.
+- **Location Shield:** `validateLocation()` now passes its values to the detection layers, and `monitorLocation()` works on Android, iOS and macOS. Elsewhere it emits an `UnsupportedError`. `stopMonitoring()` never did anything and is deprecated.
+- **Permission Shield:** camera and microphone checks report actual use on Android and macOS. iOS has no such API and returns `false`; it used to report whether permission was granted.
+- **macOS and Windows:** secure storage, device fingerprint and the v2 checks were missing or not connected. Windows storage uses DPAPI.
+- **Linux:** the plugin could not be built, because type declarations and a source file were missing. Device fingerprint and code injection checks were added. `enableProtection()` returns `false`, because Linux cannot block screen capture.
+- **String Shield:** the generator works alongside current `freezed` and `json_serializable`, and its output no longer needs a `dart:typed_data` import.
+- `flutter pub get` works in this repository again (unused `build_test` removed).
+
+### Added
+
+- `includeDeveloperMode` and `includeNetworkThreats` for `fullSecurityScan()` and `startMonitoring()`.
+- README corrected where it listed features that a platform does not have.
+
 ## 2.2.0
 
 ### Security Correctness — "stop promising what we don't deliver"

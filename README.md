@@ -16,7 +16,9 @@ Runtime protection, PII scrubbing, encrypted storage, biometric auth, anti-tampe
 
 ---
 
-> **v2.1.1** — NEW: CLI Security Scanner with 90+ rules, 11 categories, 5 output formats. Run `dart run flutter_neo_shield:scan`.
+> **v2.3.0** — Certificate pins now also block CA-signed certificates, Android secure storage uses the Keystore, and Android needs `minSdk 23`. Existing stored values are migrated. See the [changelog](CHANGELOG.md).
+>
+> CLI Security Scanner with 90+ rules, 11 categories, 5 output formats: `dart run flutter_neo_shield:scan`.
 
 ---
 
@@ -142,7 +144,7 @@ Every scan produces a **security score (0-100)** and **letter grade (A-F)**:
 | 23 | **Device Binding Shield** | SHA-256 device fingerprint — bind tokens to specific devices |
 | 24 | **Code Injection Shield** | Detect dynamic DEX/dylib/DLL loading at runtime |
 | 25 | **Obfuscation Shield** | Verify ProGuard/Dart obfuscation was properly applied |
-| 26 | **Permission Shield** | Monitor camera/mic/location abuse by other apps |
+| 26 | **Permission Shield** | Detect camera/mic use (Android, macOS); check this app's background location access |
 | 27 | **Dependency Shield** | Verify package checksums against known-good hashes |
 
 ### Platform Coverage
@@ -150,15 +152,18 @@ Every scan produces a **security score (0-100)** and **letter grade (A-F)**:
 | Shield | Android | iOS | macOS | Windows | Linux | Web |
 |--------|:-------:|:---:|:-----:|:-------:|:-----:|:---:|
 | RASP (10 checks) | Native | Native | Native | Native | Native | JS |
-| Screen | FLAG_SECURE | Secure Layer | NSWindow | WDA | Best-effort | CSS |
+| Screen | FLAG_SECURE | Secure Layer | NSWindow | WDA | - | CSS |
 | Location (7 layers) | Full | Full | 4 layers | 4 layers | 4 layers | 2 layers |
-| Secure Storage | AES-GCM | Keychain | Keychain | DPAPI | Encrypted | Memory |
+| Secure Storage | Keystore AES-GCM | Keychain | Keychain | DPAPI | - | Memory |
 | Biometric | BiometricPrompt | LAContext | - | - | - | - |
 | Device Binding | SHA-256 | SHA-256 | SHA-256 | SHA-256 | SHA-256 | JS |
 | Code Injection | DEX scan | dylib scan | dylib scan | DLL scan | LD_PRELOAD | - |
-| Overlay | Overlay detect | OS-level | - | - | - | iframe |
-| Accessibility | AccessibilityMgr | UIAccessibility | AX API | SPI | AT-SPI | - |
-| Secure Input | IME detect | Keyboard ext | Carbon | Layout | Process | - |
+| Overlay | Touch flags | OS-level | - | - | - | iframe |
+| Accessibility | AccessibilityMgr | UIAccessibility | VoiceOver only | Screen reader only | - | - |
+| Secure Input | IME detect | Keyboard ext | - | - | - | - |
+| Camera/mic in use | Yes | - | Yes | - | - | - |
+
+`-` means not available: threat checks return `false`, and calls that enable or store something return `false` to show that nothing happened.
 
 ---
 
@@ -167,7 +172,7 @@ Every scan produces a **security score (0-100)** and **letter grade (A-F)**:
 ```yaml
 # pubspec.yaml
 dependencies:
-  flutter_neo_shield: ^2.1.1
+  flutter_neo_shield: ^2.3.0
 ```
 
 ```dart
@@ -466,6 +471,15 @@ if (!report.isSafe) {
 
 ```
 
+Many genuine users have Developer Options or a VPN turned on. Skip those checks if they should not make a report unsafe:
+
+```dart
+await RaspShield.fullSecurityScan(
+  includeDeveloperMode: false,
+  includeNetworkThreats: false,
+);
+```
+
 You can also run independent checks before sensitive actions (like processing a payment):
 
 ```dart
@@ -479,18 +493,22 @@ if ((await RaspShield.checkFrida()).isDetected) {
 The **#1 attack** on APKs: decompile with `apktool`/`jadx`, modify code, re-sign with a different key. Signature verification catches this:
 
 ```dart
-// Check if someone re-signed your APK/IPA
-if ((await RaspShield.checkSignature()).isDetected) {
+// 1. Once, from a build signed with your release key, print the hash:
+print(await RaspShield.getSignatureHash());
+
+// 2. Ship that hash and compare against it:
+const releaseHash = 'your-sha256-hash';
+if ((await RaspShield.checkSignature(expectedSignatureHash: releaseHash)).isDetected) {
   // APK was repackaged — kill the app or restrict features
 }
 
-// Get your signing certificate hash during development:
-final hash = await RaspShield.getSignatureHash();
-print('My signing cert SHA-256: $hash');
-// Use this hash for strict verification in production
+// Or as part of a full scan or the monitor:
+await RaspShield.fullSecurityScan(expectedSignatureHash: releaseHash);
 ```
 
-**What it detects (Android):** Debug certificates, multiple signers, certificate hash mismatch.
+> **Android:** without `expectedSignatureHash`, an APK re-signed with any normal key passes. With Google Play App Signing, use the *app signing key* certificate shown in Play Console, not your upload key. Other platforms ignore this parameter.
+
+**What it detects (Android):** Debug certificates, multiple signers, certificate hash mismatch (when you pass the expected hash).
 **What it detects (iOS):** Missing/corrupt CodeResources, `get-task-allow` entitlement, `DYLD_INSERT_LIBRARIES` injection.
 **What it detects (macOS):** `SecCodeCopySelf` + `SecStaticCodeCheckValidity`, DYLD environment variables, `get-task-allow` entitlement, re-sign indicators.
 **What it detects (Windows):** `WinVerifyTrust` Authenticode verification, PE image checksum validation, `CryptQueryObject` certificate chain and self-signed detection.
@@ -584,7 +602,7 @@ class PaymentScreen extends StatelessWidget {
     return ScreenShieldScope(
       enableProtection: true,       // Block capture on this screen
       guardAppSwitcher: true,       // Blur in app switcher
-      onScreenshot: () {            // Called when screenshot is taken (iOS only)
+      onScreenshot: () {            // iOS, and Android 14+ while protection is off
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Screenshots are not allowed on this screen')),
         );
@@ -610,7 +628,7 @@ await FlutterNeoShield.screen.enableProtection();
 await FlutterNeoShield.screen.disableProtection();
 ```
 
-**Detect screen recording (iOS) — e.g., pause sensitive content:**
+**Detect screen recording (Android, iOS, macOS) — e.g., pause sensitive content:**
 
 ```dart
 FlutterNeoShield.screen.onRecordingStateChanged.listen((event) {
@@ -628,8 +646,8 @@ FlutterNeoShield.screen.onRecordingStateChanged.listen((event) {
 
 | Action | Android | iOS | macOS | Windows | Linux | Web |
 |--------|---------|-----|-------|---------|-------|-----|
-| User takes screenshot | **Black screen** | **Blank content** | **Excluded from capture** | **Excluded from capture** | Best-effort | CSS protection |
-| User starts screen recording | **Black screen** | **Blanked** + event fires | **Excluded** | **Excluded** | Best-effort | CSS protection |
+| User takes screenshot | **Black screen** | **Blank content** | **Excluded from capture** | **Excluded from capture** | Not protected | CSS protection |
+| User starts screen recording | **Black screen** + event fires | **Blanked** + event fires | **Excluded** | **Excluded** | Not protected | CSS protection |
 | User Chromecasts / AirPlays | **Black screen** | **Blank** on TV | N/A | N/A | N/A | N/A |
 | App in recent apps / switcher | **Black** thumbnail | **Blurred** | N/A | N/A | N/A | N/A |
 | `adb screencap` / dev tools | **Black screen** | N/A | N/A | N/A | N/A | N/A |
@@ -638,7 +656,7 @@ FlutterNeoShield.screen.onRecordingStateChanged.listen((event) {
 **Desktop screen protection mechanisms:**
 - **macOS:** `NSWindow.sharingType = .none` — OS-level exclusion from all capture methods.
 - **Windows:** `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` with `WDA_MONITOR` fallback — prevents screenshots, recording, and remote desktop capture.
-- **Linux:** Best-effort (no universal screen capture prevention API on Linux).
+- **Linux:** Not available (there is no screen capture prevention API). `enableProtection()` returns `false`.
 - **Web:** CSS-based (`user-select: none`, print media hiding, right-click/print shortcut blocking). Limited effectiveness against determined attackers.
 
 > **Note:** No software can prevent someone from pointing a camera at their phone screen. Screen Shield blocks all **digital** capture methods.
@@ -682,7 +700,7 @@ print('Risk level: ${fullVerdict.riskLevel}'); // none, low, medium, high, criti
 
 | Layer | What it checks |
 |-------|---------------|
-| 1. Mock Provider | Developer settings, `isMock` flag, test providers, mock location app ops |
+| 1. Mock Provider | Developer settings, test providers, mock location app ops, and the system's mock flag on each fix from `monitorLocation()` |
 | 2. Spoofing Apps | 30+ known GPS faker packages (Android), jailbreak tweaks/dylibs (iOS) |
 | 3. Location Hooks | Xposed method patching, Obj-C swizzle, ARM64 trampolines, `/proc/self/maps` |
 | 4. GPS Signal | Satellite SNR uniformity, constellation diversity, impossible satellite counts |
@@ -690,7 +708,24 @@ print('Risk level: ${fullVerdict.riskLevel}'); // none, low, medium, high, criti
 | 6. Temporal Anomaly | Teleportation, impossible speed, bearing reversal, replay attacks |
 | 7. Integrity | Weighted aggregation + cross-validation with RASP detectors |
 
-> **Single-signal veto:** any conclusive layer on its own — an active mock-location provider, a detected location hook, or a running spoofing app — flags the location as fake immediately, without needing several layers to agree. Layers 4–6 (GPS signal, sensor fusion, temporal) refine confidence when a live location stream is available.
+> **Single-signal veto:** any conclusive layer on its own — an active mock-location provider, a detected location hook, or a running spoofing app — flags the location as fake immediately, without needing several layers to agree. Layers 4–6 (GPS signal, sensor fusion, temporal) need location fixes, from `monitorLocation()` or `validateLocation()`. They raise the confidence score but are weighted so that one of them alone normally stays below the threshold; check `layerScores` or `detectedMethods` to act on a single layer.
+
+**Continuous checks:**
+
+```dart
+// Android, iOS, macOS. Needs location permission.
+final sub = LocationShield.instance.monitorLocation().listen((verdict) {
+  if (verdict.isSpoofed) blockFeature();
+});
+
+// Any platform: pass in the fixes your location package gives you.
+final verdict = await LocationShield.instance.validateLocation(
+  latitude: p.latitude, longitude: p.longitude, altitude: p.altitude,
+  accuracy: p.accuracy, speed: p.speed, bearing: p.heading, timestamp: p.timestamp,
+);
+```
+
+On iOS, add `NSMotionUsageDescription` to `Info.plist` to let sensor fusion use motion activity.
 
 **Platform depth:**
 
@@ -708,8 +743,10 @@ print('Risk level: ${fullVerdict.riskLevel}'); // none, low, medium, high, criti
 
 ```yaml
 dependencies:
-  flutter_neo_shield: ^2.0.0
+  flutter_neo_shield: ^2.3.0
 ```
+
+On Android, set `minSdk` to 23 or higher in `android/app/build.gradle`.
 
 **Step 2:** Run:
 
@@ -809,11 +846,13 @@ Detects malicious overlays that steal taps on your app:
 // Enable touch filtering — rejects touches when obscured
 await OverlayShield.instance.enableTouchFiltering();
 
-// Check for active overlay attacks
+// Did a touch arrive through a covered window in the last 5 seconds?
 if (await OverlayShield.checkOverlayAttack()) {
   print('Warning: Overlay detected!');
 }
 ```
+
+> Android does not let apps list overlays, so an overlay is only noticed once the user touches the screen. Touch filtering works without waiting for that.
 
 ### 9. Secure Input Shield (Anti-Keylogger)
 
@@ -848,6 +887,8 @@ final token = await storage.read(key: 'auth_token');
 // Wipe everything on logout
 await storage.wipeAll();
 ```
+
+`write()` returns `false` if the value was not stored. **Linux is not supported**, and on web values are kept in memory only. On Windows, DPAPI protects against other user accounts, not against other programs run by the same user.
 
 ### 11. Biometric Shield
 
@@ -886,6 +927,7 @@ RaspMonitor.instance.startMonitoring(
     ThreatResponse.instance.wipeSecrets();
   },
 );
+// With SecurityMode.strict, threats also arrive as errors on the stream below.
 
 // Listen to stream
 RaspMonitor.instance.reports.listen((report) {
@@ -935,19 +977,12 @@ CertPinShield.instance.pin('api.example.com', [
   'sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=', // Backup pin
 ]);
 
-// The pinned client rejects any untrusted certificate that doesn't match a
-// pin (fail-closed) — this covers private-CA / self-signed pinning.
+// For pinned hosts, any other certificate is rejected before the request is
+// sent, even one signed by a trusted CA. Pinned self-signed certificates work.
 final client = CertPinShield.instance.createPinnedClient()!;
-
-// Dart's HttpClient only surfaces certificates that already fail the system
-// trust chain, so to also block a *validly-signed* MITM cert that isn't your
-// pin, verify the response certificate explicitly:
-final response = await request.close();
-if (!CertPinShield.instance.validateCertificateChain('api.example.com', response.certificate)) {
-  response.detachSocket().then((s) => s.destroy());
-  throw const TlsException('Certificate pin mismatch');
-}
 ```
+
+> The pin covers the whole certificate, so it changes when the certificate is renewed. Pin the next certificate before you deploy it. Pinned hosts are always contacted directly, never through a proxy.
 
 > Compute a live certificate's pin in-app with `CertPinShield.instance.certificateSha256(cert)`.
 
@@ -1049,7 +1084,7 @@ import 'package:flutter_neo_shield/flutter_neo_shield.dart'; // Screen Shield (i
 
 **Q: Does Screen Shield actually prevent screenshots?**
 
-A: **Yes, on Android and iOS.** On Android, `FLAG_SECURE` makes the OS render a black screen for all capture methods — this is enforced at the OS level and cannot be bypassed without root. On iOS, the secure text field trick blanks the content during capture. However, no software can prevent someone from pointing a physical camera at the screen.
+A: **Yes, on Android, iOS, macOS and Windows.** On Android, `FLAG_SECURE` makes the OS render a black screen for all capture methods — this is enforced at the OS level and cannot be bypassed without root. On iOS, the secure text field trick blanks the content during capture. However, no software can prevent someone from pointing a physical camera at the screen.
 
 **Q: Can I protect only some screens and not others?**
 
@@ -1066,7 +1101,7 @@ Or toggle manually: `await FlutterNeoShield.screen.enableProtection()` / `.disab
 
 **Q: Does Screen Shield work on web or desktop?**
 
-A: **Yes (v1.9.0+).** macOS uses `NSWindow.sharingType = .none` to exclude from all capture. Windows uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Linux is best-effort (no universal API). Web uses CSS-based protection (user-select, print blocking, context menu blocking) — effective against casual capture but not against determined attackers.
+A: **Yes, except on Linux.** macOS uses `NSWindow.sharingType = .none` to exclude from all capture. Windows uses `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`. Linux is not protected (no API exists). Web uses CSS-based protection (user-select, print blocking, context menu blocking) — effective against casual capture but not against determined attackers.
 
 **Q: Does this send my data to any server?**
 
@@ -1131,8 +1166,8 @@ FlutterNeoShield.init(
     blockScreenshots: true,         // Prevent screenshots from capturing app content
     blockRecording: true,           // Prevent screen recording
     guardAppSwitcher: true,         // Blur/hide content in recent apps
-    detectScreenshots: true,        // Listen for screenshot events (iOS)
-    detectRecording: true,          // Listen for recording state changes (iOS)
+    detectScreenshots: true,        // Screenshot events (iOS, Android 14+)
+    detectRecording: true,          // Recording state changes (Android, iOS, macOS)
     enableOnInit: true,             // Auto-enable on init (default: true)
   ),
 );
@@ -1152,36 +1187,34 @@ FlutterNeoShield.init(
 
 ## Dio Integration
 
-> Available from GitHub only (not on pub.dev), to keep zero external dependencies.
 
 If you use Dio for HTTP calls, add the interceptor to sanitize all HTTP logs:
 
 ```dart
+import 'package:flutter_neo_shield/src/shields/dio_shield.dart';
+
 final dio = Dio();
 dio.interceptors.add(DioShieldInterceptor());
 // Now all request/response logs have PII hidden automatically.
 ```
 
-See the [Dio integration file](https://github.com/neelakandanz/flutter-neo-shield/blob/main/lib/src/log_shield/dio_shield_interceptor.dart) on GitHub.
 
 ---
 
 ## Platform Support
 
-All 20+ shields work across all 6 Flutter platforms with native implementations:
+What each platform provides. `-` means not available there:
 
 | Platform | Core (4) | RASP (10) | Screen | Location (7) | Storage | Biometric | Input | Overlay | Binding |
 |----------|:--------:|:---------:|:------:|:------------:|:-------:|:---------:|:-----:|:-------:|:-------:|
-| Android  | Native   | Native    | FLAG_SECURE | Full 7  | AES-GCM | BiometricPrompt | IME detect | Overlay detect | SHA-256 |
+| Android  | Native   | Native    | FLAG_SECURE | Full 7  | Keystore AES-GCM | BiometricPrompt | IME detect | Touch flags | SHA-256 |
 | iOS      | Native   | Native    | Secure Layer | Full 7 | Keychain | LAContext | Keyboard ext | OS-level | SHA-256 |
-| macOS    | Native   | Native    | NSWindow | 4 layers  | Keychain | -         | Carbon | -       | SHA-256 |
-| Windows  | Native   | Native    | WDA    | 4 layers    | DPAPI*  | -         | Layout | -       | SHA-256 |
-| Linux    | Native   | Native    | Best-effort | 4 layers | Encrypted* | - | Process | -       | SHA-256 |
-| Web      | Dart     | JS heuristic | CSS  | 2 layers    | Memory* | -         | -      | iframe  | JS      |
+| macOS    | Native   | Native    | NSWindow | 4 layers  | Keychain | -         | -      | -       | SHA-256 |
+| Windows  | Native   | Native    | WDA    | 4 layers    | DPAPI   | -         | -      | -       | SHA-256 |
+| Linux    | Native   | Native    | -      | 4 layers    | -       | -         | -      | -       | SHA-256 |
+| Web      | Dart     | JS heuristic | CSS  | 2 layers    | Memory (not persistent) | - | - | iframe  | JS      |
 
-\* = Placeholder/simplified implementation
-
-> **All 10 RASP checks** run in native code on every platform. Desktop uses sysctl/ptrace/IOKit (macOS), NtQueryInformationProcess/WinVerifyTrust (Windows), /proc filesystem (Linux). Web uses `dart:js_interop` — fully WASM-compatible.
+> **All 10 RASP checks** run in native code on Android, iOS and desktop. Desktop uses sysctl/ptrace/IOKit (macOS), NtQueryInformationProcess/WinVerifyTrust (Windows), /proc filesystem (Linux). Web uses `dart:js_interop` — fully WASM-compatible.
 
 ---
 

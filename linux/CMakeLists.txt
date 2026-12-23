@@ -21,6 +21,8 @@ add_library(${PLUGIN_NAME} SHARED
   "rasp/network_threat_detector.cc"
   "screen/screen_protector.cc"
   "screen/screen_recording_detector.cc"
+  "location/location_shield_handler.cc"
+  "secure/device_security.cc"
 )
 
 apply_standard_settings(${PLUGIN_NAME})

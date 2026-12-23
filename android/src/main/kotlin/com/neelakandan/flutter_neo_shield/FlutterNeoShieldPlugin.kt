@@ -10,6 +10,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import io.flutter.plugin.common.StandardMethodCodec
 
 /**
  * FlutterNeoShieldPlugin — Android platform implementation.
@@ -32,9 +33,15 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     private val secureStorage = HashMap<String, ByteArray>()
     private val debuggerDetector = com.neelakandan.flutter_neo_shield.rasp.DebuggerDetector()
     private var applicationContext: android.content.Context? = null
+    @Volatile
     private var activity: Activity? = null
     private val screenProtector = com.neelakandan.flutter_neo_shield.screen.ScreenProtector()
     private val recordingDetector = com.neelakandan.flutter_neo_shield.screen.ScreenRecordingDetector()
+    private val screenEvents =
+        com.neelakandan.flutter_neo_shield.screen.ScreenEventMonitor(recordingDetector)
+    private val overlayDetector = com.neelakandan.flutter_neo_shield.rasp.OverlayDetector()
+    private var permissionDetector: com.neelakandan.flutter_neo_shield.rasp.PermissionDetector? = null
+    private var locationEventChannel: EventChannel? = null
     private var appSwitcherGuardEnabled = false
 
     // New feature detectors (v2.0.0)
@@ -50,8 +57,16 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         channel = MethodChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_MEMORY))
         channel.setMethodCallHandler(this)
 
-        raspChannel = MethodChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_RASP))
+        // RASP checks open sockets and scan files, so they run off the main thread.
+        raspChannel = MethodChannel(
+            binding.binaryMessenger,
+            ShieldCodec.decode(ShieldCodec.CH_RASP),
+            StandardMethodCodec.INSTANCE,
+            binding.binaryMessenger.makeBackgroundTaskQueue()
+        )
         raspChannel.setMethodCallHandler(this)
+        permissionDetector =
+            com.neelakandan.flutter_neo_shield.rasp.PermissionDetector(binding.applicationContext)
 
         screenChannel = MethodChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_SCREEN))
         screenChannel.setMethodCallHandler(this)
@@ -59,6 +74,8 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         locationChannel = MethodChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_LOCATION))
         locationChannel.setMethodCallHandler(this)
         locationHandler = com.neelakandan.flutter_neo_shield.location.LocationShieldHandler(binding.applicationContext)
+        locationEventChannel = EventChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_LOCATION_EVENTS))
+        locationEventChannel?.setStreamHandler(locationHandler)
 
         // New channels (v2.0.0)
         secureStorageChannel = MethodChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_SECURE_STORAGE))
@@ -75,11 +92,12 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         screenEventChannel = EventChannel(binding.binaryMessenger, ShieldCodec.decode(ShieldCodec.CH_SCREEN_EVENTS))
         screenEventChannel?.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                // Android does not have native screenshot/recording callbacks
-                // below API 34. Events are sent on-demand or via polling.
+                screenEvents.setSink(events)
             }
 
-            override fun onCancel(arguments: Any?) {}
+            override fun onCancel(arguments: Any?) {
+                screenEvents.setSink(null)
+            }
         })
     }
 
@@ -98,7 +116,11 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             }
             ShieldCodec.decode(ShieldCodec.M_READ_SECURE) -> {
                 val id = call.argument<String>("id")
-                if (id != null && secureStorage.containsKey(id)) {
+                // Secure storage uses the same method name, with "key" instead of "id".
+                val key = call.argument<String>("key")
+                if (key != null) {
+                    result.success(secureStorageHandler?.read(key))
+                } else if (id != null && secureStorage.containsKey(id)) {
                     result.success(secureStorage[id])
                 } else {
                     result.error("NOT_FOUND", "No secure data with id: $id", null)
@@ -167,7 +189,12 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
             ShieldCodec.decode(ShieldCodec.M_CHECK_SIGNATURE) -> {
                 val context = applicationContext
                 if (context != null) {
-                    result.success(validateResult(com.neelakandan.flutter_neo_shield.rasp.SignatureDetector().checkSimple(context)))
+                    val check = com.neelakandan.flutter_neo_shield.rasp.SignatureDetector().check(
+                        context,
+                        call.argument<String>("expectedSignatureHash"),
+                        call.argument<List<String>>("expectedDexHashes")
+                    )
+                    result.success(validateResult(check["detected"] != false))
                 } else {
                     result.success(true)
                 }
@@ -244,16 +271,13 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
 
             // --- New v2.0.0 RASP checks ---
             ShieldCodec.decode(ShieldCodec.M_CHECK_OVERLAY) -> {
-                val context = applicationContext
-                if (context != null) {
-                    result.success(com.neelakandan.flutter_neo_shield.rasp.OverlayDetector().check(context))
-                } else {
-                    result.success(true)
-                }
+                result.success(overlayDetector.check())
             }
-            ShieldCodec.decode(ShieldCodec.M_ENABLE_OVERLAY_PROTECTION),
+            ShieldCodec.decode(ShieldCodec.M_ENABLE_OVERLAY_PROTECTION) -> {
+                setOverlayFiltering(true, result)
+            }
             ShieldCodec.decode(ShieldCodec.M_DISABLE_OVERLAY_PROTECTION) -> {
-                result.success(true)
+                setOverlayFiltering(false, result)
             }
             ShieldCodec.decode(ShieldCodec.M_CHECK_CLICKJACKING) -> {
                 result.success(false) // Not applicable on Android native
@@ -321,28 +345,13 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                 result.success(com.neelakandan.flutter_neo_shield.rasp.ObfuscationDetector().check())
             }
             ShieldCodec.decode(ShieldCodec.M_CHECK_CAMERA_IN_USE) -> {
-                val context = applicationContext
-                if (context != null) {
-                    result.success(com.neelakandan.flutter_neo_shield.rasp.PermissionDetector().isCameraInUse(context))
-                } else {
-                    result.success(false)
-                }
+                result.success(permissionDetector?.isCameraInUse() ?: false)
             }
             ShieldCodec.decode(ShieldCodec.M_CHECK_MIC_IN_USE) -> {
-                val context = applicationContext
-                if (context != null) {
-                    result.success(com.neelakandan.flutter_neo_shield.rasp.PermissionDetector().isMicrophoneInUse(context))
-                } else {
-                    result.success(false)
-                }
+                result.success(permissionDetector?.isMicrophoneInUse() ?: false)
             }
             ShieldCodec.decode(ShieldCodec.M_CHECK_BG_LOCATION) -> {
-                val context = applicationContext
-                if (context != null) {
-                    result.success(com.neelakandan.flutter_neo_shield.rasp.PermissionDetector().isLocationAccessedInBackground(context))
-                } else {
-                    result.success(false)
-                }
+                result.success(permissionDetector?.canAccessLocationInBackground() ?: false)
             }
 
             // Secure Storage Shield
@@ -355,14 +364,7 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     result.error("INVALID_ARGS", "key and value required", null)
                 }
             }
-            "readSecure" -> {
-                val key = call.argument<String>("key")
-                if (key != null) {
-                    result.success(secureStorageHandler?.read(key))
-                } else {
-                    result.error("INVALID_ARGS", "key required", null)
-                }
-            }
+            // "readSecure" is handled together with Memory Shield above.
             "deleteSecure" -> {
                 val key = call.argument<String>("key")
                 if (key != null) {
@@ -419,19 +421,32 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
 
     // ActivityAware implementation
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        activity = binding.activity
+        updateActivity(binding.activity)
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
-        activity = null
+        updateActivity(null)
     }
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) {
-        activity = binding.activity
+        updateActivity(binding.activity)
     }
 
     override fun onDetachedFromActivity() {
-        activity = null
+        updateActivity(null)
+    }
+
+    private fun updateActivity(value: Activity?) {
+        activity = value
+        overlayDetector.setActivity(value)
+        screenEvents.setActivity(value)
+    }
+
+    /** RASP calls arrive on a background thread, but views need the main one. */
+    private fun setOverlayFiltering(enabled: Boolean, result: Result) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            result.success(overlayDetector.setFiltering(enabled))
+        }
     }
 
     /**
@@ -475,7 +490,12 @@ class FlutterNeoShieldPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         raspChannel.setMethodCallHandler(null)
         screenChannel.setMethodCallHandler(null)
         locationChannel.setMethodCallHandler(null)
+        locationEventChannel?.setStreamHandler(null)
+        locationHandler?.dispose()
         locationHandler = null
+        permissionDetector?.dispose()
+        permissionDetector = null
+        screenEvents.setSink(null)
         screenEventChannel?.setStreamHandler(null)
         secureStorageChannel?.setMethodCallHandler(null)
         biometricChannel?.setMethodCallHandler(null)

@@ -1,4 +1,50 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.neelakandan.flutter_neo_shield">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Install-time permissions for ScreenShield events (Android 14 / 15+). -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
+
+    <!-- Since Android 11, apps can only look up packages they declare here.
+         Keep in sync with HookDetector and SpoofingAppDetector. -->
+    <queries>
+        <package android:name="de.robv.android.xposed.installer" />
+        <package android:name="com.saurik.substrate" />
+        <package android:name="org.lsposed.lsposed" />
+        <package android:name="top.johnwu.magisk" />
+        <package android:name="org.lsposed.manager" />
+        <package android:name="io.github.lsposed.manager" />
+        <package android:name="com.topjohnwu.magisk" />
+        <package android:name="me.weishu.exp" />
+        <package android:name="com.formyhm.hideroot" />
+        <package android:name="com.amphoras.hidemyroot" />
+        <package android:name="com.blogspot.newlocat" />
+        <package android:name="com.byterev.bytefakegpslocation" />
+        <package android:name="com.divi.fakeGPS" />
+        <package android:name="com.evezzon.fakegps" />
+        <package android:name="com.fake.gps.go.location.spoofer" />
+        <package android:name="com.fakegps.mock" />
+        <package android:name="com.fakegps.route" />
+        <package android:name="com.fakemygps.android" />
+        <package android:name="com.gps.faker" />
+        <package android:name="com.gratzisoft.fakegps" />
+        <package android:name="com.gsmartstudio.fakegps" />
+        <package android:name="com.icecoldapps.gpsfaker" />
+        <package android:name="com.incorporateapps.fakegps.fre" />
+        <package android:name="com.incorporateapps.fakegps_route" />
+        <package android:name="com.lexa.fakegps" />
+        <package android:name="com.lkr.fakelocation" />
+        <package android:name="com.location.changer" />
+        <package android:name="com.ltp.pro.fakelocation" />
+        <package android:name="com.marlon.floating.fake.location" />
+        <package android:name="com.mock.location" />
+        <package android:name="com.pe.fakegpsrun" />
+        <package android:name="com.rosteam.gpsemulator" />
+        <package android:name="com.theappninjas.fakegpsjoystick" />
+        <package android:name="com.theappninjas.gpsjoystick" />
+        <package android:name="com.usefullapps.fakegpslocationpro" />
+        <package android:name="fake.location.changer.mock.gps" />
+        <package android:name="location.faker.fake.gps.spoof" />
+        <package android:name="org.hola.gpslocation" />
+        <package android:name="ru.gavrikov.mocklocations" />
+    </queries>
 </manifest>

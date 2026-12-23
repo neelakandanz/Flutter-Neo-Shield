@@ -67,6 +67,10 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(instance, channel: biometricChannel)
         registrar.addMethodCallDelegate(instance, channel: deviceBindingChannel)
         screenEventChannel.setStreamHandler(instance)
+        FlutterEventChannel(
+            name: ShieldCodec.chLocationEvents,
+            binaryMessenger: registrar.messenger()
+        ).setStreamHandler(instance.locationShieldHandler)
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -84,7 +88,8 @@ public class FlutterNeoShieldPlugin: NSObject, FlutterPlugin {
             }
             secureStorage[id] = Data(data.data)
             result(nil)
-        } else if method == ShieldCodec.mReadSecure {
+        // Secure storage uses the same method name, with "key" instead of "id".
+        } else if method == ShieldCodec.mReadSecure && args?["key"] == nil {
             guard let args = args,
                   let id = args["id"] as? String,
                   let data = secureStorage[id] else {

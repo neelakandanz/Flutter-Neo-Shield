@@ -42,6 +42,14 @@ class GpsSignalAnalyzer(private val context: Context) {
         } catch (_: Exception) {}
     }
 
+    fun dispose() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val callback = gnssCallback ?: return
+        (context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager)
+            ?.unregisterGnssStatusCallback(callback)
+        gnssCallback = null
+    }
+
     /** Analyze satellite signal-to-noise ratios for spoofing patterns. */
     fun analyzeSatelliteSignals(status: GnssStatus): Double {
         val satelliteCount = status.satelliteCount

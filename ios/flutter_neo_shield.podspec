@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name             = 'flutter_neo_shield'
-  s.version          = '2.1.1'
+  s.version          = '2.3.0'
   s.summary          = 'Client-side PII protection toolkit for Flutter.'
   s.description      = <<-DESC
   Client-side PII protection toolkit for Flutter — auto-scrubs sensitive data
@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
   s.source           = { :path => '.' }
   s.source_files     = 'Classes/**/*'
   s.dependency 'Flutter'
-  s.platform = :ios, '12.0'
+  s.platform = :ios, '13.0'
   s.swift_version = '5.0'
 
   s.pod_target_xcconfig = {

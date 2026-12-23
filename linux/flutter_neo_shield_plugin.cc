@@ -22,6 +22,7 @@
 #include "screen/screen_protector.h"
 #include "screen/screen_recording_detector.h"
 #include "location/location_shield_handler.h"
+#include "secure/device_security.h"
 #include "shield_codec.h"
 
 #define FLUTTER_NEO_SHIELD_PLUGIN(obj) \
@@ -38,6 +39,51 @@ struct _FlutterNeoShieldPlugin {
 
 G_DEFINE_TYPE(FlutterNeoShieldPlugin, flutter_neo_shield_plugin, g_object_get_type())
 
+// Device binding and v2 RASP checks. Returns nullptr for any other method.
+static FlValue* handle_v2_call(const std::string& method) {
+  using Codec = flutter_neo_shield::ShieldCodec;
+  const auto is = [&method](const std::vector<uint8_t>& name) {
+    return method == Codec::Decode(name);
+  };
+
+  if (method == "getDeviceFingerprint") {
+    const std::string fingerprint = flutter_neo_shield::GetDeviceFingerprint();
+    return fingerprint.empty() ? fl_value_new_null()
+                               : fl_value_new_string(fingerprint.c_str());
+  }
+  if (is(Codec::MethodCheckCodeInjection())) {
+    return fl_value_new_bool(flutter_neo_shield::IsCodeInjected());
+  }
+  if (is(Codec::MethodGetSuspiciousModules())) {
+    std::string joined;
+    for (const auto& path : flutter_neo_shield::GetSuspiciousModules()) {
+      if (!joined.empty()) joined += ",";
+      joined += path;
+    }
+    return fl_value_new_string(joined.c_str());
+  }
+  if (is(Codec::MethodGetAccessibilityServices()) ||
+      is(Codec::MethodGetKeyboardPackage())) {
+    return fl_value_new_string("");
+  }
+  if (is(Codec::MethodCheckOverlay()) ||
+      is(Codec::MethodEnableOverlayProtection()) ||
+      is(Codec::MethodDisableOverlayProtection()) ||
+      is(Codec::MethodCheckClickjacking()) ||
+      is(Codec::MethodCheckAccessibility()) ||
+      is(Codec::MethodCheckScreenReader()) ||
+      is(Codec::MethodCheckKeyboard()) ||
+      is(Codec::MethodCheckKeylogger()) ||
+      is(Codec::MethodCheckObfuscation()) ||
+      is(Codec::MethodCheckCameraInUse()) ||
+      is(Codec::MethodCheckMicInUse()) ||
+      is(Codec::MethodCheckBgLocation())) {
+    // Not implemented on Linux, so there is nothing to report.
+    return fl_value_new_bool(FALSE);
+  }
+  return nullptr;
+}
+
 static void handle_method_call(
     FlutterNeoShieldPlugin* self,
     FlMethodCall* method_call) {
@@ -45,6 +91,7 @@ static void handle_method_call(
   const gchar* method = fl_method_call_get_name(method_call);
   FlValue* args = fl_method_call_get_args(method_call);
   const std::string method_str(method);
+  g_autoptr(FlValue) v2_result = handle_v2_call(method_str);
 
   using Codec = flutter_neo_shield::ShieldCodec;
 
@@ -176,6 +223,9 @@ static void handle_method_call(
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(
         fl_value_new_bool(flutter_neo_shield::ScreenRecordingDetector::IsRecording())));
   }
+  else if (v2_result) {
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(v2_result));
+  }
   // Location Shield
   else if (self->location_handler) {
     FlMethodResponse* loc_response = self->location_handler->HandleMethodCall(method, args);
@@ -267,6 +317,13 @@ void flutter_neo_shield_plugin_register_with_registrar(FlPluginRegistrar* regist
                             Codec::Decode(Codec::ChannelLocation()).c_str(),
                             FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(location_channel, method_call_cb,
+                                             g_object_ref(plugin), g_object_unref);
+
+  g_autoptr(FlMethodChannel) binding_channel =
+      fl_method_channel_new(fl_plugin_registrar_get_messenger(registrar),
+                            Codec::Decode(Codec::ChannelDeviceBinding()).c_str(),
+                            FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(binding_channel, method_call_cb,
                                              g_object_ref(plugin), g_object_unref);
 
   g_object_unref(plugin);

@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import '../platform/rasp_channel.dart';
 import '../platform/shield_codec.dart';
 
@@ -7,11 +9,19 @@ class ObfuscationShield {
   /// Singleton instance of [ObfuscationShield].
   static final ObfuscationShield instance = ObfuscationShield._();
 
-  /// Checks whether the native binary appears to be obfuscated.
+  /// Checks whether the app was built with obfuscation.
   ///
-  /// Returns `true` if obfuscation indicators are present.
-  static Future<bool> isObfuscated() =>
-      RaspChannel.invokeDetection(ShieldCodec.d(ShieldCodec.mCheckObfuscation));
+  /// Returns `true` only if Dart symbols were renamed (`--obfuscate`) and, on
+  /// Android, R8/ProGuard also renamed the plugin's classes. Returns `false`
+  /// if the native check is unavailable.
+  static Future<bool> isObfuscated() async {
+    if (instance.checkDartSymbols()) return false;
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    return RaspChannel.invokeBool(
+      ShieldCodec.d(ShieldCodec.mCheckObfuscation),
+      fallback: false,
+    );
+  }
 
   /// Checks if Dart symbol names are still readable (not obfuscated).
   ///

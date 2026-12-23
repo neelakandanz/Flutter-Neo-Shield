@@ -11,6 +11,11 @@ G_BEGIN_DECLS
 #define FLUTTER_PLUGIN_EXPORT
 #endif
 
+typedef struct _FlutterNeoShieldPlugin FlutterNeoShieldPlugin;
+typedef struct {
+  GObjectClass parent_class;
+} FlutterNeoShieldPluginClass;
+
 FLUTTER_PLUGIN_EXPORT GType flutter_neo_shield_plugin_get_type();
 
 FLUTTER_PLUGIN_EXPORT void flutter_neo_shield_plugin_register_with_registrar(

@@ -69,6 +69,22 @@ class RaspChannel {
     }
   }
 
+  /// Invoke a native method that returns a boolean which is **not** a threat
+  /// result, such as whether a protection was enabled.
+  ///
+  /// Returns [fallback] when the native side is unavailable or fails, instead
+  /// of following [failClosed].
+  static Future<bool> invokeBool(String method,
+      {required bool fallback}) async {
+    try {
+      return await _channel.invokeMethod<bool>(method) ?? fallback;
+    } on MissingPluginException {
+      return fallback;
+    } on PlatformException {
+      return fallback;
+    }
+  }
+
   /// Invoke a native method that returns a String (or null).
   ///
   /// Used for methods like getSignatureHash that return data

@@ -7,25 +7,39 @@ class TlsShield {
   /// The singleton [TlsShield] instance.
   static final TlsShield instance = TlsShield._();
 
-  /// Creates an [HttpClient] configured with the platform's default secure context.
+  static SecurityContext _context(TlsProtocolVersion minimum) =>
+      SecurityContext(withTrustedRoots: true)
+        ..minimumTlsProtocolVersion = minimum;
+
+  /// Creates an [HttpClient] that refuses TLS versions older than
+  /// [minimumVersion] (TLS 1.2 by default).
   ///
   /// Returns `null` on web where [HttpClient] is not available.
-  HttpClient? createSecureClient() {
+  HttpClient? createSecureClient({
+    TlsProtocolVersion minimumVersion = TlsProtocolVersion.tls1_2,
+  }) {
     if (kIsWeb) return null;
-    return HttpClient(context: SecurityContext.defaultContext);
+    return HttpClient(context: _context(minimumVersion));
   }
 
   /// Validates the TLS configuration of [host] on the given [port].
   ///
-  /// Returns `null` if the connection succeeds with modern TLS,
-  /// or an error message if the protocol is outdated or the connection fails.
-  Future<String?> validateHost(String host, {int port = 443}) async {
+  /// Returns `null` if the host completes a handshake using [minimumVersion]
+  /// or newer, or an error message if it cannot or the connection fails.
+  Future<String?> validateHost(
+    String host, {
+    int port = 443,
+    TlsProtocolVersion minimumVersion = TlsProtocolVersion.tls1_2,
+  }) async {
     if (kIsWeb) return null;
     try {
-      final socket = await SecureSocket.connect(host, port, timeout: const Duration(seconds: 10));
-      final protocol = socket.selectedProtocol;
+      final socket = await SecureSocket.connect(
+        host,
+        port,
+        context: _context(minimumVersion),
+        timeout: const Duration(seconds: 10),
+      );
       socket.destroy();
-      if (protocol != null && protocol.contains('1.0')) return 'Host $host using outdated TLS: $protocol';
       return null;
     } catch (e) { return 'TLS connection to $host failed: $e'; }
   }

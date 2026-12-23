@@ -169,4 +169,7 @@ struct ShieldCodec {
 // Swift Array doesn't have .length — provide it via extension for parity with Dart.
 private extension Array {
     var length: Int { count }
+    static let mEnableOverlayProtection = decode([43, 61, 41, 46, 40, 43, 28, 62, 41, 54, 34, 50, 49, 28, 54, 33, 39, 45, 47, 48, 39, 60, 38])
+    static let mDisableOverlayProtection = decode([42, 58, 59, 45, 38, 34, 54, 7, 58, 33, 60, 63, 41, 53, 20, 60, 60, 60, 41, 39, 58, 58, 39, 34])
+    static let mCheckClickjacking = decode([45, 59, 45, 47, 47, 13, 63, 33, 47, 47, 36, 50, 43, 39, 45, 32, 52])
 }
